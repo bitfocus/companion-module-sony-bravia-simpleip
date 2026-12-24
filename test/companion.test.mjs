@@ -1,7 +1,8 @@
 import { afterEach, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { assertDefinitionsAreValid, startModule, waitFor } from './companion-host.mjs'
+import { Module, assertDefinitionsAreValid, startModule, waitFor } from './companion-host.mjs'
+import { badNetwork } from './bad-network.mjs'
 import { fakeBravia } from './fake-bravia.mjs'
 
 const cleanups = []
@@ -130,6 +131,58 @@ test('reconnects and re-reads the state after the TV drops the connection', asyn
 	await waitFor(() => t.status() !== 'ok', 'the drop to show')
 	await waitFor(() => t.variables.volume === 60, 'the new state', 15000)
 	assert.equal(t.status(), 'ok')
+})
+
+// Connect through a network that can fail, with short timeouts
+async function connectOverBadNetwork(config) {
+	const timing = { ...Module.TIMING }
+	Object.assign(Module.TIMING, { probe: 300, reply: 300, connect: 300 })
+	cleanups.push(() => Object.assign(Module.TIMING, timing))
+	const tv = await fakeBravia()
+	cleanups.push(() => tv.close())
+	const network = await badNetwork(tv.port)
+	cleanups.push(() => network.close())
+	const t = await startModule({
+		config: { host: '127.0.0.1', port: String(network.port), poll_interval: 1, ...config },
+	})
+	cleanups.push(() => t.destroy())
+	await waitFor(() => t.variables.volume === 10, 'the first state')
+	return { network, t, tv }
+}
+
+test('notices when the network fails without closing the connection, and recovers', async () => {
+	const { network, t, tv } = await connectOverBadNetwork()
+	network.freeze()
+	tv.state.VOLU = 44
+	await waitFor(() => t.status() === 'disconnected', 'the outage to show')
+	const shown = t.statuses.length
+	await waitFor(() => network.opened >= 4, 'several reconnect attempts')
+	assert.equal(t.statuses.slice(shown).filter(({ status }) => status !== 'disconnected').length, 0)
+	assert.equal(t.logs.filter(({ message }) => /No response/.test(message)).length, 1)
+	network.restore()
+	await waitFor(() => t.variables.volume === 44, 'the new state')
+	assert.equal(t.status(), 'ok')
+})
+
+test('notices a failed network from an unanswered command when polling is off', async () => {
+	const { network, t } = await connectOverBadNetwork({ poll_interval: 0 })
+	network.freeze()
+	await sleep(1000)
+	assert.equal(t.status(), 'ok')
+	await t.run('set_volume', { volume_level: 35 })
+	await waitFor(() => t.status() === 'disconnected', 'the outage to show')
+})
+
+test('stays connected on a slow network, and to a TV that ignores some messages', async () => {
+	const { network, t, tv } = await connectOverBadNetwork()
+	network.latency = 120
+	await sleep(2500)
+	tv.silent = true
+	setTimeout(() => (tv.silent = false), 200)
+	await t.run('set_volume', { volume_level: 35 })
+	await sleep(1500)
+	assert.equal(t.status(), 'ok')
+	assert.equal(network.opened, 1)
 })
 
 test('buttons saved by older versions still work', async () => {

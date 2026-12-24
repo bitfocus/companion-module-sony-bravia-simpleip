@@ -24,6 +24,15 @@ const DEFAULT_POLL_INTERVAL_S = 10
 const MAX_POLL_INTERVAL_S = 3600
 // a message with no answer after this long will never get one
 const STALE_MESSAGE_MS = 5000
+// A lost connection can stay open without any error, so the TV has to answer to count as connected
+const TIMING = {
+	// ask for the power state, which the TV reports even in standby, when it has been silent this long
+	probe: 5000,
+	// then reconnect if it still hasn't answered after this much longer
+	reply: 5000,
+	// give up on a connection attempt after this long and start a new one
+	connect: 10000,
+}
 
 const REGEX_IP_OR_HOST =
 	'/^((25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)(.(25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)){3})$|^((([a-zA-Z0-9]|[a-zA-Z0-9][a-zA-Z0-9-]*[a-zA-Z0-9]).)*([A-Za-z0-9]|[A-Za-z0-9][A-Za-z0-9-]*[A-Za-z0-9]))$/'
@@ -50,6 +59,7 @@ module.exports = class BraviaSimpleIPInstance extends InstanceBase {
 	}
 
 	async configUpdated(config) {
+		this.unresponsive = false
 		if (this.socket) {
 			this.socket.destroy()
 			delete this.socket
@@ -68,6 +78,7 @@ module.exports = class BraviaSimpleIPInstance extends InstanceBase {
 	async destroy() {
 		this.cancelRefresh()
 		this.stopPolling()
+		this.stopWatchdog()
 		if (this.socket) {
 			this.socket.destroy()
 			delete this.socket
@@ -134,9 +145,10 @@ module.exports = class BraviaSimpleIPInstance extends InstanceBase {
 			delete this.socket
 		}
 
-		this.updateStatus(InstanceStatus.Connecting)
+		if (!this.unresponsive) this.updateStatus(InstanceStatus.Connecting)
 		this.cancelRefresh()
 		this.stopPolling()
+		this.stopWatchdog()
 		this.sentQueue = []
 		this.receiveBuffer = ''
 
@@ -145,8 +157,15 @@ module.exports = class BraviaSimpleIPInstance extends InstanceBase {
 
 		if (host && Number.isInteger(port) && port >= 1 && port <= 65535) {
 			this.socket = new TCPHelper(host, port)
+			this.startWatchdog(TIMING.connect, () => this.notResponding())
 
 			this.socket.on('status_change', (status, message) => {
+				this.stopWatchdog()
+				if (status === InstanceStatus.Connecting) {
+					this.startWatchdog(TIMING.connect, () => this.notResponding())
+				}
+				// after an outage, wait for an answer before showing the TV as connected again
+				if (this.unresponsive && (status === InstanceStatus.Connecting || status === InstanceStatus.Ok)) return
 				this.updateStatus(status, message)
 			})
 
@@ -169,6 +188,35 @@ module.exports = class BraviaSimpleIPInstance extends InstanceBase {
 		} else {
 			this.updateStatus(InstanceStatus.BadConfig)
 		}
+	}
+
+	startWatchdog(delay, callback) {
+		this.stopWatchdog()
+		this.watchdog = setTimeout(() => {
+			this.watchdog = undefined
+			callback()
+		}, delay)
+	}
+
+	stopWatchdog() {
+		clearTimeout(this.watchdog)
+		this.watchdog = undefined
+	}
+
+	// the TV answers every message, so check on it when it stays silent, then reconnect
+	expectReply() {
+		if (this.watchdog) return
+		this.startWatchdog(TIMING.probe, () => {
+			this.startWatchdog(TIMING.reply, () => this.notResponding())
+			this.send('*SEPOWR################')
+		})
+	}
+
+	notResponding() {
+		if (!this.unresponsive) this.log('warn', 'No response from the TV, reconnecting')
+		this.unresponsive = true
+		this.updateStatus(InstanceStatus.Disconnected, 'The TV is not responding')
+		this.init_tcp()
 	}
 
 	// ask the TV for its current state; answers arrive as 'A' messages
@@ -227,6 +275,12 @@ module.exports = class BraviaSimpleIPInstance extends InstanceBase {
 	}
 
 	receive(data) {
+		this.stopWatchdog()
+		if (this.unresponsive) {
+			this.unresponsive = false
+			this.log('info', 'The TV is responding again')
+			this.updateStatus(InstanceStatus.Ok)
+		}
 		// messages can be split across TCP reads, so keep the incomplete tail for the next read
 		this.receiveBuffer += data.toString('latin1')
 		const commands = this.receiveBuffer.split('\n')
@@ -381,6 +435,7 @@ module.exports = class BraviaSimpleIPInstance extends InstanceBase {
 					param: cmd.substr(7, 16),
 					sentAt: Date.now(),
 				})
+				this.expectReply()
 				return true
 			} else {
 				this.log('debug', 'Socket not connected')
@@ -390,4 +445,5 @@ module.exports = class BraviaSimpleIPInstance extends InstanceBase {
 	}
 }
 
+module.exports.TIMING = TIMING
 module.exports.UpgradeScripts = UpgradeScripts
