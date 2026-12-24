@@ -1,0 +1,150 @@
+import { afterEach, test } from 'node:test'
+import assert from 'node:assert/strict'
+import { setTimeout as sleep } from 'node:timers/promises'
+import { assertDefinitionsAreValid, startModule, waitFor } from './companion-host.mjs'
+import { fakeBravia } from './fake-bravia.mjs'
+
+const cleanups = []
+afterEach(async () => {
+	while (cleanups.length) await cleanups.pop()()
+})
+
+async function connect(state, config = {}) {
+	const tv = await fakeBravia(state)
+	cleanups.push(() => tv.close())
+	const t = await startModule({ config: { host: '127.0.0.1', port: String(tv.port), poll_interval: 0, ...config } })
+	cleanups.push(() => t.destroy())
+	await waitFor(() => t.variables.power !== '', 'the first state')
+	await sleep(50)
+	/** Run something, then return the commands the TV received because of it */
+	const sent = async (action) => {
+		const before = tv.commands().length
+		await action()
+		await waitFor(() => tv.commands().length > before, 'a command')
+		return tv.commands().slice(before)
+	}
+	return { tv, t, sent }
+}
+
+test('reads the state on connect', async () => {
+	const { t } = await connect({ VOLU: 25, AMUT: 1, INPT: '0000000100000002' })
+	assert.equal(t.status(), 'ok')
+	assert.deepEqual(t.variables, {
+		power: 1,
+		power_text: 'On',
+		volume: 25,
+		input: 'HDMI2',
+		mute: 1,
+		mute_text: 'Muted',
+		picture_mute: 0,
+		picture_mute_text: 'Unmuted',
+	})
+})
+
+test('Companion accepts every default and preset', async () => {
+	const { t } = await connect()
+	await assertDefinitionsAreValid(t)
+})
+
+test('an incomplete config is reported', async () => {
+	const t = await startModule({ config: { host: '', port: '20060' } })
+	cleanups.push(() => t.destroy())
+	assert.equal(t.status(), 'bad_config')
+})
+
+test('sends the documented commands', async () => {
+	const { sent, t } = await connect()
+	const check = async (actionId, options, expected) =>
+		assert.deepEqual(await sent(() => t.run(actionId, options)), [expected], actionId)
+	await check('set_volume', { volume_level: 35 }, '*SCVOLU0000000000000035')
+	await check('set_input', { input_source: 'HDMI', input_number: 3 }, '*SCINPT0000000100000003')
+	await check('set_picture_mute', { picture_mute_state: 'toggle' }, '*SCTPMU################')
+	await check('remote_control', { remote_code: 'home' }, '*SCIRCC0000000000000006')
+	await check('send', { id_send: '*SCAMUT0000000000000001' }, '*SCAMUT0000000000000001')
+	await check('set_power_status', { power_status: 'off' }, '*SCPOWR0000000000000000')
+})
+
+test('a number outside its range is clamped', async () => {
+	const { sent, t } = await connect()
+	assert.deepEqual(await sent(() => t.run('set_volume', { volume_level: 150 })), ['*SCVOLU0000000000000100'])
+})
+
+test('buttons follow changes made with the remote', async () => {
+	const { t, tv } = await connect()
+	const loud = await t.feedback('volume', { volume_comparison: 'above', volume_level: 40 })
+	const hdmi4 = await t.feedback('input', { input_source: 'HDMI', input_number: 4 })
+	assert.deepEqual([loud(), hdmi4()], [false, false])
+	tv.remote('VOLU', 50)
+	tv.remote('INPT', '0000000100000004')
+	await waitFor(() => loud() && hdmi4(), 'both feedbacks')
+	assert.equal(t.variables.input, 'HDMI4')
+})
+
+test('a message split across packets is still read', async () => {
+	const { t, tv } = await connect()
+	tv.write('*SNVOLU00000000')
+	await sleep(50)
+	tv.write('00000042\n*SNAMUT0000000000000001\n')
+	await waitFor(() => t.variables.volume === 42 && t.variables.mute === 1, 'both changes')
+})
+
+test('mute toggles quickly, and goes back if the TV refuses', async () => {
+	const { sent, t, tv } = await connect()
+	const commands = await sent(async () => {
+		await t.run('set_mute', { mute_state: 'toggle' })
+		await t.run('set_mute', { mute_state: 'toggle' })
+	})
+	await waitFor(() => tv.commands().length === 2, 'both toggles')
+	assert.equal(commands[0], '*SCAMUT0000000000000001')
+	assert.equal(tv.commands().at(-1), '*SCAMUT0000000000000000')
+
+	tv.refuse.add('AMUT')
+	await t.run('set_mute', { mute_state: 'on' })
+	assert.equal(t.variables.mute, 1)
+	await waitFor(() => t.variables.mute === 0, 'the mute state to go back')
+})
+
+test('standby is quiet: refused enquiries are not errors', async () => {
+	const { t } = await connect({ POWR: 0 })
+	assert.equal(t.status(), 'ok')
+	assert.equal(t.variables.power_text, 'Off')
+	assert.equal(t.variables.volume, '')
+	assert.deepEqual(
+		t.logs.filter(({ level }) => level === 'error'),
+		[],
+	)
+	await t.run('set_power_status', { power_status: 'on' })
+	await waitFor(() => t.variables.power === 1, 'power on')
+})
+
+test('polling catches a change the TV does not announce', async () => {
+	const { t, tv } = await connect({}, { poll_interval: 1 })
+	tv.state.VOLU = 77
+	await waitFor(() => t.variables.volume === 77, 'the poll')
+})
+
+test('reconnects and re-reads the state after the TV drops the connection', async () => {
+	const { t, tv } = await connect()
+	tv.state.VOLU = 60
+	tv.dropConnections()
+	await waitFor(() => t.status() !== 'ok', 'the drop to show')
+	await waitFor(() => t.variables.volume === 60, 'the new state', 15000)
+	assert.equal(t.status(), 'ok')
+})
+
+test('buttons saved by older versions still work', async () => {
+	const { sent, t } = await connect()
+	const check = async (actionId, options, expected, context) =>
+		assert.deepEqual(await sent(() => t.runSaved(actionId, options, context)), [expected], JSON.stringify(options))
+	// v1.1.0 and earlier: numbers saved as text, and protocol codes as the dropdown ids
+	await check('set_volume', { volume_level: '30' }, '*SCVOLU0000000000000030')
+	await check('set_input', { input_source: '000000010000', input_number: '2' }, '*SCINPT0000000100000002')
+	await check('remote_control', { remote_code: '0000000000000124' }, '*SCIRCC0000000000000124')
+	await check('set_volume', { volume_level: '$(custom:level)' }, '*SCVOLU0000000000000012', {
+		expressions: { '$(custom:level)': 12 },
+	})
+	// v1.2.0: numbers, with the codes still in place
+	await check('set_input', { input_source: '000000050000', input_number: 1 }, '*SCINPT0000000500000001', {
+		upgradeIndex: 0,
+	})
+})
