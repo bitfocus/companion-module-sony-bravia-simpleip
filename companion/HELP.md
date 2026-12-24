@@ -4,7 +4,9 @@ A generic module for controlling Sony Bravia TV's that support the Simple IP con
 
 ### Configuration
 
-[Follow Sony's instructions to enable Simple IP control on your TV](https://pro-bravia.sony.net/develop/integrate/ssip/overview/index.html)
+[Follow Sony's instructions to enable Simple IP control on your TV](https://pro-bravia.sony.net/remote-display-control/simple-ip-control/)
+
+If the module can't connect, check that both **Control Remotely** (Settings > Network & Internet > Remote device settings) and **Simple IP control** (Settings > Network & Internet > Home network > IP control) are on. The menu names can vary by model. On EU models covered by the RED-DA rules, [Control Remotely is off by default](https://pro-bravia.sony.net/setup/device-settings/red-da/).
 
 - **Target Host name or IP**: the TV's address
 - **Target Port**: the Simple IP port, 20060 by default
