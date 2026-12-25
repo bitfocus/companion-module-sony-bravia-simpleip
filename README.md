@@ -2,6 +2,11 @@
 
 This is a Companion module for controlling Sony Bravia TVs using the Simple IP protocol.
 
+## 1.3.2
+
+- Reconnect when the TV stops answering, instead of staying OK with out-of-date state
+- Fix the setup link in the help, and explain which TV settings must be on
+
 ## 1.3.1
 
 - Fix Set Mute State showing Muted while the TV is in standby, including when the module missed the TV turning off
