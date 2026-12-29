@@ -120,6 +120,14 @@ test('mute toggles quickly, and goes back if the TV refuses', async () => {
 	await waitFor(() => t.variables.mute === 0, 'the mute state to go back')
 })
 
+test('changing the volume shows that the TV is not muted any more', async () => {
+	const { t } = await connect({ AMUT: 1 })
+	assert.equal(t.variables.mute, 1)
+	await t.run('set_volume', { volume_level: 20 })
+	await waitFor(() => t.variables.mute === 0, 'the mute state')
+	assert.equal(t.variables.volume, 20)
+})
+
 test('standby is quiet: refused enquiries are not errors', async () => {
 	const { t } = await connect({ POWR: 0 })
 	assert.equal(t.status(), 'ok')

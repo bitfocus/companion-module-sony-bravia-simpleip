@@ -384,6 +384,8 @@ module.exports = class BraviaSimpleIPInstance extends InstanceBase {
 			}
 			case 'VOLU':
 				this.volume = parseInt(parameters)
+				// changing the volume also unmutes the TV, without it saying so
+				if (this.mute === 1 && this.volume > 0) this.scheduleRefresh(['AMUT'])
 				this.setVariableValues({ volume: this.volume })
 				this.checkFeedbacks('volume')
 				break

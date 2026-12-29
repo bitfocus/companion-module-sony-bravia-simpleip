@@ -8,6 +8,7 @@ This is a Companion module for controlling Sony Bravia TVs using the Simple IP p
 - Set Mute State and Set Picture Mute State accept expressions again, as in 1.2.0
 - Expressions that return the old numeric key and input codes work again
 - Read the volume, input and mute state when the TV turns on, also with polling off
+- Stop showing Muted after a volume change, which unmutes the TV
 
 ## 1.3.2
 

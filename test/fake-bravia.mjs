@@ -31,6 +31,8 @@ export async function fakeBravia({ port = 0, ...state } = {}) {
 		else if (name === 'TPMU') tv.state.PMUT = tv.state.PMUT ? 0 : 1
 		else if (name === 'INPT') tv.state.INPT = value
 		else if (name in tv.state) tv.state[name] = Number(value)
+		// A real TV unmutes when the volume changes, and only reports that when asked
+		if (name === 'VOLU') tv.state.AMUT = 0
 		else if (name !== 'IRCC') return ERROR
 		return DONE
 	}
