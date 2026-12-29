@@ -15,6 +15,8 @@ export async function fakeBravia({ port = 0, ...state } = {}) {
 		/** Commands to refuse, e.g. AMUT */
 		refuse: new Set(),
 		silent: false,
+		/** On, but not ready to handle anything except power */
+		startingUp: false,
 	}
 	const param = (name) => pad(tv.state[name])
 
@@ -22,7 +24,7 @@ export async function fakeBravia({ port = 0, ...state } = {}) {
 		const [type, name, value] = [message.slice(2, 3), message.slice(3, 7), message.slice(7)]
 		if (message.length !== 23 || !message.startsWith('*S')) return ERROR
 		// In standby the TV only handles power
-		if (tv.state.POWR === 0 && name !== 'POWR' && name !== 'TPOW') return ERROR
+		if ((tv.state.POWR === 0 || tv.startingUp) && name !== 'POWR' && name !== 'TPOW') return ERROR
 		if (tv.refuse.has(name) && type === 'C') return ERROR
 		if (type === 'E') return name in tv.state ? param(name) : ERROR
 		if (name === 'TPOW') tv.state.POWR = tv.state.POWR ? 0 : 1
@@ -30,6 +32,8 @@ export async function fakeBravia({ port = 0, ...state } = {}) {
 		else if (name === 'INPT') tv.state.INPT = value
 		else if (name in tv.state) tv.state[name] = Number(value)
 		else if (name !== 'IRCC') return ERROR
+		// A real TV unmutes when the volume changes, and only reports that when asked
+		if (name === 'VOLU') tv.state.AMUT = 0
 		return DONE
 	}
 

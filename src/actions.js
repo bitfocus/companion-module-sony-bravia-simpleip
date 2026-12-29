@@ -1,5 +1,8 @@
 const { REMOTE_KEYS, INPUT_TYPES } = require('./constants.js')
 
+// A raw code loses its leading zeros when an expression returns it as a number
+const isCode = (value, code) => (/^\d+$/.test(value) ? String(value).padStart(code.length, '0') : value) === code
+
 module.exports = function (self) {
 	self.setActionDefinitions({
 		send: {
@@ -91,7 +94,7 @@ module.exports = function (self) {
 						{ id: 'off', label: 'Off' },
 						{ id: 'toggle', label: 'Toggle' },
 					],
-					disableAutoExpression: true,
+					expressionDescription: 'One of: on, off, toggle',
 				},
 			],
 			callback: async (action) => {
@@ -132,6 +135,7 @@ module.exports = function (self) {
 					default: 'HDMI',
 					choices: INPUT_TYPES.map(({ id, label }) => ({ id, label })),
 					expressionDescription: 'One of: ' + INPUT_TYPES.map(({ id }) => id).join(', '),
+					allowInvalidValues: true, // for raw codes, see below
 				},
 				{
 					type: 'number',
@@ -153,7 +157,7 @@ module.exports = function (self) {
 				}
 				// raw codes still work, for expressions written before ids were readable
 				const inputType = INPUT_TYPES.find(
-					(type) => type.id === action.options.input_source || type.code === action.options.input_source,
+					(type) => type.id === action.options.input_source || isCode(action.options.input_source, type.code),
 				)
 				if (!inputType) {
 					self.log('warn', 'Invalid input source: ' + action.options.input_source)
@@ -178,7 +182,7 @@ module.exports = function (self) {
 						{ id: 'off', label: 'Off' },
 						{ id: 'toggle', label: 'Toggle' },
 					],
-					disableAutoExpression: true,
+					expressionDescription: 'One of: on, off, toggle',
 				},
 			],
 			callback: async (action) => {
@@ -208,12 +212,14 @@ module.exports = function (self) {
 					default: 'home',
 					choices: REMOTE_KEYS.map(({ id, label }) => ({ id, label })),
 					expressionDescription: 'A key id such as home, up, confirm, volume_up or hdmi1',
+					allowInvalidValues: true, // for raw codes, see below
 				},
 			],
 			callback: async (action) => {
 				// raw codes still work, for expressions written before ids were readable
 				const key = REMOTE_KEYS.find(
-					(remoteKey) => remoteKey.id === action.options.remote_code || remoteKey.code === action.options.remote_code,
+					(remoteKey) =>
+						remoteKey.id === action.options.remote_code || isCode(action.options.remote_code, remoteKey.code),
 				)
 				if (!key) {
 					self.log('warn', 'Invalid remote key: ' + action.options.remote_code)
