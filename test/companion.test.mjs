@@ -78,6 +78,9 @@ test('mute, input and key fields accept expressions', async () => {
 	// The codes these fields used up to v1.2.0
 	await check('set_input', 'input_source', '000000010000', '*SCINPT0000000100000001')
 	await check('remote_control', 'remote_code', '0000000000000124', '*SCIRCC0000000000000124')
+	// An expression that calculates them returns a number
+	await check('set_input', 'input_source', 10000, '*SCINPT0000000100000001')
+	await check('remote_control', 'remote_code', 124, '*SCIRCC0000000000000124')
 })
 
 test('a number outside its range is clamped', async () => {
