@@ -3,7 +3,6 @@ const UpdateActions = require('./actions.js')
 const UpdateFeedbacks = require('./feedbacks.js')
 const UpdateVariableDefinitions = require('./variables.js')
 const UpdatePresets = require('./presets.js')
-const UpgradeScripts = require('./upgrades.js')
 
 // endpoints whose state is read back from the TV on connect
 const STATE_ENDPOINTS = ['POWR', 'VOLU', 'INPT', 'AMUT', 'PMUT']
@@ -20,6 +19,8 @@ const REFRESH_AFTER = {
 	IRCC: STATE_ENDPOINTS,
 }
 const REFRESH_DELAY_MS = 1000
+// after turning on, the TV can refuse messages for a while, so keep asking for its state this long
+const START_UP_MS = 30000
 const DEFAULT_POLL_INTERVAL_S = 10
 const MAX_POLL_INTERVAL_S = 3600
 // a message with no answer after this long will never get one
@@ -310,10 +311,13 @@ module.exports = class BraviaSimpleIPInstance extends InstanceBase {
 					if (resParameters == 'FFFFFFFFFFFFFFFF' && isEnquiryAnswer) {
 						// in standby the TV refuses volume, input and mute enquiries
 						this.log('debug', 'TV could not report ' + resEndpoint + ' (it may be in standby)')
+						if (this.isStartingUp()) this.scheduleRefresh([resEndpoint])
 					} else if (resParameters == 'FFFFFFFFFFFFFFFF' && sent) {
 						// in standby the TV refuses mute, volume and input changes, so that isn't worth an error
 						if (this.power === 0) {
 							this.log('debug', 'TV refused ' + resEndpoint + ' (it is in standby)')
+						} else if (this.isStartingUp()) {
+							this.log('debug', 'TV refused ' + resEndpoint + ' (it is starting up)')
 						} else {
 							this.log('error', 'Error response received from TV for ' + resEndpoint)
 						}
@@ -360,13 +364,24 @@ module.exports = class BraviaSimpleIPInstance extends InstanceBase {
 		}
 	}
 
+	isStartingUp() {
+		return this.power === 1 && Date.now() - this.poweredOnAt < START_UP_MS
+	}
+
 	updateState(endpoint, parameters) {
 		switch (endpoint) {
-			case 'POWR':
+			case 'POWR': {
+				const wasOff = this.power === 0
 				this.power = parseInt(parameters)
+				if (wasOff && this.power === 1) {
+					// in standby the TV did not report anything else
+					this.poweredOnAt = Date.now()
+					this.scheduleRefresh(STATE_ENDPOINTS)
+				}
 				this.setVariableValues({ power: this.power, power_text: this.power ? 'On' : 'Off' })
 				this.checkFeedbacks('power')
 				break
+			}
 			case 'VOLU':
 				this.volume = parseInt(parameters)
 				this.setVariableValues({ volume: this.volume })
@@ -446,4 +461,3 @@ module.exports = class BraviaSimpleIPInstance extends InstanceBase {
 }
 
 module.exports.TIMING = TIMING
-module.exports.UpgradeScripts = UpgradeScripts

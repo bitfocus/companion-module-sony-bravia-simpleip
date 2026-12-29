@@ -65,6 +65,21 @@ test('sends the documented commands', async () => {
 	await check('set_power_status', { power_status: 'off' }, '*SCPOWR0000000000000000')
 })
 
+test('mute, input and key fields accept expressions', async () => {
+	const { sent, t } = await connect()
+	const check = async (actionId, field, result, expected) => {
+		const options = { [field]: { isExpression: true, value: '$(custom:x)' } }
+		assert.deepEqual(await sent(() => t.run(actionId, options, { '$(custom:x)': result })), [expected], result)
+	}
+	await check('set_mute', 'mute_state', 'on', '*SCAMUT0000000000000001')
+	await check('set_picture_mute', 'picture_mute_state', 'on', '*SCPMUT0000000000000001')
+	await check('set_input', 'input_source', 'HDMI', '*SCINPT0000000100000001')
+	await check('remote_control', 'remote_code', 'home', '*SCIRCC0000000000000006')
+	// The codes these fields used up to v1.2.0
+	await check('set_input', 'input_source', '000000010000', '*SCINPT0000000100000001')
+	await check('remote_control', 'remote_code', '0000000000000124', '*SCIRCC0000000000000124')
+})
+
 test('a number outside its range is clamped', async () => {
 	const { sent, t } = await connect()
 	assert.deepEqual(await sent(() => t.run('set_volume', { volume_level: 150 })), ['*SCVOLU0000000000000100'])
@@ -116,6 +131,22 @@ test('standby is quiet: refused enquiries are not errors', async () => {
 	)
 	await t.run('set_power_status', { power_status: 'on' })
 	await waitFor(() => t.variables.power === 1, 'power on')
+})
+
+test('turning the TV on reads the rest of its state, once it is ready to answer', async () => {
+	const { t, tv } = await connect({ POWR: 0, VOLU: 25, INPT: '0000000100000002' })
+	assert.equal(t.variables.volume, '')
+	tv.startingUp = true
+	await t.run('set_power_status', { power_status: 'on' })
+	await waitFor(() => tv.received.filter((message) => message.startsWith('*SEVOLU')).length > 1, 'the first attempt')
+	await t.run('set_mute', { mute_state: 'on' })
+	await sleep(50)
+	tv.startingUp = false
+	await waitFor(() => t.variables.volume === 25 && t.variables.input === 'HDMI2', 'the state')
+	assert.deepEqual(
+		t.logs.filter(({ level }) => level === 'error'),
+		[],
+	)
 })
 
 test('polling catches a change the TV does not announce', async () => {

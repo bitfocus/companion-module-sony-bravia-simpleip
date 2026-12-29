@@ -2,6 +2,13 @@
 
 This is a Companion module for controlling Sony Bravia TVs using the Simple IP protocol.
 
+## 1.3.3
+
+- Fix buttons saved by older versions not being converted in the released module
+- Set Mute State and Set Picture Mute State accept expressions again, as in 1.2.0
+- Expressions that return the old numeric key and input codes work again
+- Read the volume, input and mute state when the TV turns on, also with polling off
+
 ## 1.3.2
 
 - Reconnect when the TV stops answering, instead of staying OK with out-of-date state

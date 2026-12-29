@@ -91,7 +91,7 @@ module.exports = function (self) {
 						{ id: 'off', label: 'Off' },
 						{ id: 'toggle', label: 'Toggle' },
 					],
-					disableAutoExpression: true,
+					expressionDescription: 'One of: on, off, toggle',
 				},
 			],
 			callback: async (action) => {
@@ -132,6 +132,7 @@ module.exports = function (self) {
 					default: 'HDMI',
 					choices: INPUT_TYPES.map(({ id, label }) => ({ id, label })),
 					expressionDescription: 'One of: ' + INPUT_TYPES.map(({ id }) => id).join(', '),
+					allowInvalidValues: true, // for raw codes, see below
 				},
 				{
 					type: 'number',
@@ -178,7 +179,7 @@ module.exports = function (self) {
 						{ id: 'off', label: 'Off' },
 						{ id: 'toggle', label: 'Toggle' },
 					],
-					disableAutoExpression: true,
+					expressionDescription: 'One of: on, off, toggle',
 				},
 			],
 			callback: async (action) => {
@@ -208,6 +209,7 @@ module.exports = function (self) {
 					default: 'home',
 					choices: REMOTE_KEYS.map(({ id, label }) => ({ id, label })),
 					expressionDescription: 'A key id such as home, up, confirm, volume_up or hdmi1',
+					allowInvalidValues: true, // for raw codes, see below
 				},
 			],
 			callback: async (action) => {
