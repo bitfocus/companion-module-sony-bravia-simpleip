@@ -175,6 +175,25 @@ test('reconnects and re-reads the state after the TV drops the connection', asyn
 	assert.equal(t.status(), 'ok')
 })
 
+test('logs a connection error once per outage, not on every retry', async () => {
+	const first = await fakeBravia()
+	const { port } = first
+	const t = await startModule({ config: { host: '127.0.0.1', port: String(port), poll_interval: 0 } })
+	cleanups.push(() => t.destroy())
+	const refused = (wanted) =>
+		t.logs.filter(({ level, message }) => level === wanted && /Network error: .*ECONNREFUSED/.test(message)).length
+	await waitFor(() => t.variables.volume === 10, 'the first state')
+	await first.close()
+	await waitFor(() => refused('debug') >= 2, 'several failed retries', 15000)
+	assert.equal(refused('error'), 1)
+
+	// A new outage is worth a new error
+	const second = await fakeBravia({ port, VOLU: 60 })
+	await waitFor(() => t.variables.volume === 60, 'the new state', 15000)
+	await second.close()
+	await waitFor(() => refused('error') === 2, 'the second outage', 15000)
+})
+
 // Connect through a network that can fail, with short timeouts
 async function connectOverBadNetwork(config) {
 	const timing = { ...Module.TIMING }
