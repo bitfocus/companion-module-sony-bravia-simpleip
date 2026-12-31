@@ -55,12 +55,15 @@ module.exports = class BraviaSimpleIPInstance extends InstanceBase {
 		this.picture_mute = undefined
 		this.sentQueue = []
 		this.receiveBuffer = ''
+		// connection errors already logged since the TV last answered
+		this.loggedErrors = new Set()
 
 		await this.configUpdated(config)
 	}
 
 	async configUpdated(config) {
 		this.unresponsive = false
+		this.loggedErrors.clear()
 		if (this.socket) {
 			this.socket.destroy()
 			delete this.socket
@@ -178,7 +181,9 @@ module.exports = class BraviaSimpleIPInstance extends InstanceBase {
 
 			this.socket.on('error', (err) => {
 				this.updateStatus(InstanceStatus.ConnectionFailure, err.message)
-				this.log('error', 'Network error: ' + err.message)
+				// every retry fails the same way while the TV is unreachable, so only the first one is an error
+				this.log(this.loggedErrors.has(err.message) ? 'debug' : 'error', 'Network error: ' + err.message)
+				this.loggedErrors.add(err.message)
 			})
 
 			this.socket.on('data', (data) => {
@@ -277,6 +282,7 @@ module.exports = class BraviaSimpleIPInstance extends InstanceBase {
 
 	receive(data) {
 		this.stopWatchdog()
+		this.loggedErrors.clear()
 		if (this.unresponsive) {
 			this.unresponsive = false
 			this.log('info', 'The TV is responding again')
